@@ -25,6 +25,22 @@ arguments); `130` interrupted.
 | `study update [--check\|--yes]` | update the tools — see [configuration](configuration.md#updates) |
 | `study setup` | first-time setup again: tokens, folders, commands in PATH, agent, courses |
 
+### Moodle quizzes
+
+- `study quiz status <quizid>` checks access and lists your attempts without starting one.
+- `study quiz start <quizid> --confirm` starts an attempt or returns the one already in progress.
+- `study quiz page <attemptid> <page>` reads the questions, starting at page zero.
+  Follow Moodle's `nextpage` until it returns `-1`.
+- `study quiz answer <attemptid> --answers answers.json --confirm` saves one page's answers.
+  The UTF-8 JSON file maps exact field names from the question HTML to string values,
+  including the corresponding sequence checks. Read the page again after saving before
+  changing its answers.
+- `study quiz summary <attemptid>` reads the attempt summary.
+  `study quiz answer <attemptid> --finish --confirm` submits the saved answers.
+
+The access rules are checked by Moodle. Write calls are not retried automatically.
+If a write times out, check the attempt or page before retrying.
+
 ### `--json` of `study state`
 
 `schema` (2), `now`, `days`, `tuis`, `update`, `errors`. A breaking change bumps `schema`, new

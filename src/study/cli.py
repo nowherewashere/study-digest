@@ -6,7 +6,7 @@ import time
 from kit.cli import add, confirm_gate, main as run, parser, read_text, table
 from kit.config import ToolError, soft
 
-from . import agent, assigns, courses, digest, files, setup, task, update
+from . import agent, assigns, courses, digest, files, quiz, setup, task, update
 from .config import Config, Course
 from .fmt import failures, moment, plain
 from .moodle import (SUBMISSION, Moodle, accepts, accepts_line, check_state, check_submission,
@@ -342,6 +342,7 @@ def tuis_parsers(sub):
     s.add_argument("files", nargs="+")
     s.add_argument("--itemid", type=int, default=0, help="добавить к существующему itemid")
 
+    quiz.register(sub)
     submit_parser(sub)
     s = add(sub, "task", "карточка задания: текст, срок, состояние, что принимает, что на диске",
             cmd_task)

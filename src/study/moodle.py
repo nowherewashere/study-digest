@@ -5,7 +5,8 @@ from kit.config import ToolError
 from .fmt import plain
 
 PAGE = 50
-WRITE = {"mod_assign_save_submission", "mod_assign_submit_for_grading"}
+WRITE = {"mod_assign_save_submission", "mod_assign_submit_for_grading",
+         "mod_quiz_start_attempt", "mod_quiz_process_attempt", "mod_quiz_save_attempt"}
 SUBMISSION = {"new": "не сдано", "draft": "черновик", "reopened": "на доработку",
               "submitted": "сдано", "offline": "очно / без ответа в ТУИС"}
 PENDING = {"new", "draft", "reopened"}
