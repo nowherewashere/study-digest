@@ -43,6 +43,14 @@ arguments); `130` interrupted.
 - `study quiz summary <attemptid>` reads the attempt summary.
   `study quiz answer <attemptid> --finish --confirm` submits the saved answers.
 
+`study quiz pace <quizid> <attemptid> --json` computes a pacing plan once after
+starting the attempt. The target is 60% of the timer from the server's start time,
+or 15 seconds per answerable question when no timer exists. A closing deadline can
+move the target earlier. The remaining time is split across slots with mild random
+variation. `checkpoints[].at` and `target_at` are Unix timestamps. The command
+does not wait or write: save each page around its last slot's checkpoint and finish
+around the target, skipping any waits that have already elapsed.
+
 The access rules are checked by Moodle. Write calls are not retried automatically.
 If a write times out, check the attempt or page before retrying.
 

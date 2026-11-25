@@ -66,6 +66,11 @@ Every command has `--help`; `--json` before or after the command name gives the 
   Save slot-to-option JSON with `study quiz answer <attemptid> --page <page> --answers - --confirm`
   (`-` reads stdin). For unsupported question types, use `page --raw` and the
   exact Moodle form fields without `--page`. See `docs/cli.md`, «Moodle quizzes».
+- For a new authorized attempt, run `study quiz pace <quizid> <attemptid> --json` once
+  after starting. Use its absolute slot checkpoints for page saves and `target_at`
+  for submission. Do not restart the clock after reading or solving a page. Skip
+  elapsed waits and never delay past Moodle's deadline.
+
 - Read `study quiz summary <attemptid>` before finalizing with
   `study quiz answer <attemptid> --finish --confirm`. Verify the resulting attempt state.
   Starting, saving and finalizing are writes: do only what the user authorized.

@@ -4,6 +4,7 @@ import json
 
 from kit.cli import main
 from study.cli import build_parser
+from study.quiz import pacing
 
 from .fakes import MoodleCase
 
@@ -72,3 +73,15 @@ class QuizTest(MoodleCase):
         ), {"status": True})
         rc, _ = self.run_quiz("answer", "15", "--page", "0", "--answers", str(answers), "--confirm")
         self.assertEqual(rc, 0)
+
+    def test_pace_uses_start_time_and_finishes_at_sixty_percent(self):
+        plan = pacing(1000, 100, 1200, [1, 3, 4], 1015)
+        self.assertEqual(plan["target_at"], 1060)
+        self.assertEqual(plan["remaining_to_target_seconds"], 45)
+        self.assertEqual(plan["checkpoints"][-1], {"slot": 4, "at": 1060})
+
+    def test_pace_without_timer_and_near_close(self):
+        self.assertEqual(pacing(1000, 0, 0, [1, 2], 1000)["target_at"], 1030)
+        plan = pacing(1000, 100, 1020, [1, 2], 1019)
+        self.assertEqual(plan["target_at"], 1018)
+        self.assertEqual(plan["remaining_to_target_seconds"], 0)

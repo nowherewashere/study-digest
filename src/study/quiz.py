@@ -1,10 +1,13 @@
 import json
+import random
 import sys
+import time
 
 from kit.cli import add, confirm_gate, read_text
 from kit.config import ToolError
 
 from . import quiz_form
+from .fmt import moment
 from .moodle import Moodle
 
 
@@ -57,6 +60,55 @@ def summary(cfg, args):
     return result(Moodle(cfg).call("mod_quiz_get_attempt_summary", attemptid=args.attempt_id))
 
 
+def pacing(started, limit, closes, slots, now):
+    total = round(limit * 0.6) if limit else 15 * len(slots)
+    deadline = min(closes, started + limit) if closes and limit else closes or (
+        started + limit if limit else 0)
+    target = started + total
+    if deadline:
+        target = min(target, deadline - min(10, max(1, (deadline - started) // 10)))
+    budget = max(0, target - now)
+    weights = [random.uniform(0.75, 1.25) for _ in slots]  # noqa: S311
+    weight_total = sum(weights)
+    elapsed = 0.0
+    checkpoints = []
+    for slot, weight in zip(slots, weights):
+        elapsed += budget * weight / weight_total
+        checkpoints.append({"slot": slot, "at": now + round(elapsed)})
+    return {
+        "now": now,
+        "time_limit_seconds": limit,
+        "deadline_at": deadline or None,
+        "target_at": target,
+        "remaining_to_target_seconds": budget,
+        "checkpoints": checkpoints,
+    }
+
+
+def pace(cfg, args):
+    moodle = Moodle(cfg)
+    attempt = next((a for a in moodle.quiz_attempts(args.quiz_id)
+                    if a["id"] == args.attempt_id and a["state"] == "inprogress"), None)
+    if not attempt:
+        raise ToolError("input", "нет такой активной попытки этого теста")
+    quiz = next((q for q in moodle.quizzes([]) if q["id"] == args.quiz_id), None)
+    if not quiz or "timelimit" not in quiz:
+        raise ToolError("moodle", "ТУИС не сообщил настройки времени теста")
+    summary = moodle.call("mod_quiz_get_attempt_summary", attemptid=args.attempt_id)
+    slots = [q["slot"] for q in summary.get("questions", []) if q["type"] != "description"]
+    if not slots:
+        raise ToolError("moodle", "ТУИС не сообщил число вопросов")
+    plan = pacing(attempt["timestart"], quiz["timelimit"], quiz.get("timeclose", 0),
+                  slots, int(time.time()))
+    lines = [f"Цель: {moment(plan['target_at'])['text']}",
+             f"До цели: {plan['remaining_to_target_seconds']} с"]
+    if plan["deadline_at"]:
+        lines.append(f"Дедлайн: {moment(plan['deadline_at'])['text']}")
+    lines.extend(f"Слот {step['slot']}: +{step['at'] - plan['now']} с"
+                 for step in plan["checkpoints"])
+    return plan, "\n".join(lines)
+
+
 def answer_fields(path):
     if not path:
         return {}
@@ -104,11 +156,14 @@ def register(sub):
         ("start", "начать попытку или вернуть уже открытую", start),
         ("page", "прочитать страницу вопросов", page),
         ("summary", "прочитать сводку ответов перед сдачей", summary),
+        ("pace", "рассчитать темп ответов и время сдачи", pace),
         ("answer", "сохранить ответы или завершить попытку", process),
     ):
         command = add(actions, name, description, handler)
-        identifier = "quiz_id" if name in {"status", "start"} else "attempt_id"
+        identifier = "quiz_id" if name in {"status", "start", "pace"} else "attempt_id"
         command.add_argument(identifier, type=int)
+        if name == "pace":
+            command.add_argument("attempt_id", type=int)
         if name in {"start", "answer"}:
             command.add_argument("--confirm", action="store_true")
         if name == "page":
