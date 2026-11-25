@@ -56,6 +56,21 @@ Every command has `--help`; `--json` before or after the command name gives the 
 | `rutube me\|video\|edit\|playlist …\|upload … --confirm` | own videos, playlists, upload |
 | `labrelease publish NN [--confirm]` · `labrelease answer NN` | release a screencast lab on both hostings, compose the TUIS answer; run inside the course repo |
 
+## Moodle quizzes
+
+- Use `study quiz status <quizid>` to check access and attempts without starting one.
+  Confirm the account with `study me`. A Moodle quiz ID is not the course module ID
+  from the browser URL.
+- For an authorized attempt, use `study quiz start <quizid> --confirm`, then
+  `study quiz page <attemptid> <page> --json` (start at page 0; follow `nextpage`).
+  Save slot-to-option JSON with `study quiz answer <attemptid> --page <page> --answers - --confirm`
+  (`-` reads stdin). For unsupported question types, use `page --raw` and the
+  exact Moodle form fields without `--page`. See `docs/cli.md`, «Moodle quizzes».
+- Read `study quiz summary <attemptid>` before finalizing with
+  `study quiz answer <attemptid> --finish --confirm`. Verify the resulting attempt state.
+  Starting, saving and finalizing are writes: do only what the user authorized.
+  After an ambiguous write, check state before retrying. Do not bypass access restrictions.
+
 ## Rules
 
 - Nothing leaves the machine without the user's explicit "yes": `study submit`, `rutube upload`
