@@ -29,12 +29,17 @@ arguments); `130` interrupted.
 
 - `study quiz status <quizid>` checks access and lists your attempts without starting one.
 - `study quiz start <quizid> --confirm` starts an attempt or returns the one already in progress.
-- `study quiz page <attemptid> <page>` reads the questions, starting at page zero.
-  Follow Moodle's `nextpage` until it returns `-1`.
-- `study quiz answer <attemptid> --answers answers.json --confirm` saves one page's answers.
-  The UTF-8 JSON file maps exact field names from the question HTML to string values,
-  including the corresponding sequence checks. Read the page again after saving before
-  changing its answers.
+- `study quiz page <attemptid> <page> --json` reads the questions, starting at page zero.
+  The result includes the question slot, text, answer format, and option IDs. Follow
+  Moodle's `nextpage` until it returns `-1`.
+- Save a page by mapping slot IDs to option IDs: `{"1":"2","2":["1","3"]}`.
+  Use a string for `single`, an array for `multiple` (empty to clear). For example:
+  `study quiz answer <attemptid> --page 0 --answers answers.json --confirm`.
+  Use `--answers -` to read the same JSON from stdin. The CLI reads the current page
+  and supplies Moodle's field names and sequence checks automatically.
+- For a question marked `raw`, read the original form with `page --raw --json`.
+  Without `--page`, `answer --answers` accepts exact Moodle field names and string values,
+  including sequence checks.
 - `study quiz summary <attemptid>` reads the attempt summary.
   `study quiz answer <attemptid> --finish --confirm` submits the saved answers.
 
