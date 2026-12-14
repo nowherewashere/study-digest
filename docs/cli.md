@@ -28,15 +28,24 @@ arguments); `130` interrupted.
 ### Moodle quizzes
 
 - `study quiz status <quizid>` checks access and lists your attempts without starting one.
+  Check `can_start` for a **new** attempt, not just the general `access.canattempt` capability.
+  Moodle returns restrictions in `access.preventaccessreasons` and
+  `attempt_access.preventnewattemptreasons`.
 - `study quiz start <quizid> --confirm` starts an attempt or returns the one already in progress.
-- `study quiz page <attemptid> <page> --json` reads the questions, starting at page zero.
-  The result includes the question slot, text, answer format, and option IDs. Follow
-  Moodle's `nextpage` until it returns `-1`.
+- `study quiz page <attemptid> <page> --json` reads the questions, starting at
+  `attempt.currentpage` (zero for a new attempt).
+  The result includes a page `revision`, question slots, texts, answer formats and option IDs.
 - Save a page by mapping slot IDs to option IDs: `{"1":"2","2":["1","3"]}`.
   Use a string for `single`, an array for `multiple` (empty to clear). For example:
-  `study quiz answer <attemptid> --page 0 --answers answers.json --confirm`.
+  `study quiz answer <attemptid> --page 0 --revision <revision> --answers answers.json --confirm`.
   Use `--answers -` to read the same JSON from stdin. The CLI reads the current page
-  and supplies Moodle's field names and sequence checks automatically.
+  and supplies Moodle's field names and sequence checks automatically. Use the revision from
+  the page you answered. If choices or sequence checks changed, read the page again and
+  reconcile the answers before saving.
+- After saving and checking a page, if `nextpage` is not `-1`, run
+  `study quiz advance <attemptid> <nextpage> --confirm`, then read that page. Advancing
+  updates Moodle's current page and can prevent going back in sequential quizzes.
+  Reading a page alone does not advance the attempt.
 - For a question marked `raw`, read the original form with `page --raw --json`.
   Without `--page`, `answer --answers` accepts exact Moodle field names and string values,
   including sequence checks.

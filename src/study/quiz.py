@@ -16,10 +16,18 @@ def result(data):
 
 
 def status(moodle, quiz_id):
+    access = moodle.call("mod_quiz_get_quiz_access_information", quizid=quiz_id)
+    attempt_access = moodle.call("mod_quiz_get_attempt_access_information", quizid=quiz_id)
+    attempts = moodle.quiz_attempts(quiz_id)
+    reasons = access.get("preventaccessreasons", []) + attempt_access["preventnewattemptreasons"]
+    unfinished = any(a["state"] in {"inprogress", "overdue"} for a in attempts)
+    allowed = access["canattempt"] and not attempt_access["isfinished"]
     return {
         "quizid": quiz_id,
-        "access": moodle.call("mod_quiz_get_quiz_access_information", quizid=quiz_id),
-        "attempts": moodle.quiz_attempts(quiz_id),
+        "access": access,
+        "attempt_access": attempt_access,
+        "can_start": bool(allowed and not reasons and not unfinished),
+        "attempts": attempts,
     }
 
 
@@ -37,6 +45,9 @@ def start(cfg, args):
         raise ToolError("moodle", "; ".join(reasons) or "нет права на попытку")
     if active:
         return result({"attempt": active})
+    if not plan["can_start"]:
+        reasons = plan["attempt_access"]["preventnewattemptreasons"]
+        raise ToolError("moodle", "; ".join(reasons) or "новая попытка недоступна")
     gate = confirm_gate(plan, [f"Начать попытку теста {args.quiz_id}."], args,
                         "Для начала попытки укажите --confirm.")
     if gate:
@@ -52,8 +63,21 @@ def read_page(moodle, args):
 def page(cfg, args):
     data = read_page(Moodle(cfg), args)
     if not args.raw:
-        data["questions"] = [quiz_form.describe(q)[0] for q in data.get("questions", [])]
+        forms, data["revision"] = quiz_form.describe_page(data["questions"])
+        data["questions"] = [question for question, _, _ in forms.values()]
     return result(data)
+
+
+def advance(cfg, args):
+    if args.page < 1:
+        raise ToolError("input", "укажите номер следующей страницы, начиная с 1")
+    plan = {"attemptid": args.attempt_id, "page": args.page}
+    gate = confirm_gate(plan, [f"Перейти на страницу {args.page} попытки {args.attempt_id}."],
+                        args, "Для перехода укажите --confirm.")
+    if gate:
+        return gate
+    response = Moodle(cfg).call("mod_quiz_view_attempt", **plan)
+    return (*result(response), 0 if response.get("status") else 2)
 
 
 def summary(cfg, args):
@@ -98,7 +122,10 @@ def pace(cfg, args):
     slots = [q["slot"] for q in summary.get("questions", []) if q["type"] != "description"]
     if not slots:
         raise ToolError("moodle", "ТУИС не сообщил число вопросов")
-    plan = pacing(attempt["timestart"], quiz["timelimit"], quiz.get("timeclose", 0),
+    access = moodle.call("mod_quiz_get_attempt_access_information", quizid=args.quiz_id,
+                         attemptid=args.attempt_id)
+    closes = access.get("endtime", quiz.get("timeclose", 0))
+    plan = pacing(attempt["timestart"], quiz["timelimit"], closes,
                   slots, int(time.time()))
     lines = [f"Цель: {moment(plan['target_at'])['text']}",
              f"До цели: {plan['remaining_to_target_seconds']} с"]
@@ -116,8 +143,8 @@ def answer_fields(path):
         fields = json.loads(sys.stdin.read() if path == "-" else read_text(path))
     except (OSError, ValueError) as error:
         raise ToolError("input", f"не удалось прочитать ответы: {error}") from error
-    if not isinstance(fields, dict):
-        raise ToolError("input", "ответы: объект JSON")
+    if not isinstance(fields, dict) or not fields:
+        raise ToolError("input", "ответы: непустой объект JSON")
     return fields
 
 
@@ -129,8 +156,17 @@ def form_fields(fields):
 def process(cfg, args):
     fields = answer_fields(args.answers)
     moodle = Moodle(cfg)
-    if args.page is not None and fields:
-        fields = quiz_form.encode(read_page(moodle, args)["questions"], fields)
+    if args.page is not None:
+        if not args.revision or not fields:
+            raise ToolError("input", "для --page нужны --revision и непустые --answers")
+        forms, revision = quiz_form.describe_page(read_page(moodle, args)["questions"])
+        if revision != args.revision:
+            raise ToolError("input", "страница изменилась, перечитайте её и проверьте ответы")
+        fields = quiz_form.encode(forms, fields)
+    elif args.revision is not None:
+        raise ToolError("input", "--revision требует --page")
+    elif any(key.isdecimal() for key in fields):
+        raise ToolError("input", "для ответов по слотам укажите --page и --revision")
     elif not all(isinstance(value, str) for value in fields.values()):
         raise ToolError("input", "сырые поля Moodle должны иметь строковые значения")
     if not fields and not args.finish:
@@ -155,6 +191,7 @@ def register(sub):
         ("status", "доступ и список попыток", show_status),
         ("start", "начать попытку или вернуть уже открытую", start),
         ("page", "прочитать страницу вопросов", page),
+        ("advance", "перейти на следующую страницу попытки", advance),
         ("summary", "прочитать сводку ответов перед сдачей", summary),
         ("pace", "рассчитать темп ответов и время сдачи", pace),
         ("answer", "сохранить ответы или завершить попытку", process),
@@ -164,12 +201,14 @@ def register(sub):
         command.add_argument(identifier, type=int)
         if name == "pace":
             command.add_argument("attempt_id", type=int)
-        if name in {"start", "answer"}:
+        if name in {"start", "answer", "advance"}:
             command.add_argument("--confirm", action="store_true")
-        if name == "page":
+        if name in {"page", "advance"}:
             command.add_argument("page", type=int, help="номер страницы с нуля")
+        if name == "page":
             command.add_argument("--raw", action="store_true", help="вернуть HTML Moodle")
         if name == "answer":
             command.add_argument("--answers", metavar="JSON", help="ответы в JSON; - читает stdin")
             command.add_argument("--page", type=int, help="страница для ответов по слотам")
+            command.add_argument("--revision", help="версия из quiz page")
             command.add_argument("--finish", action="store_true", help="завершить попытку")

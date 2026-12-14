@@ -1,3 +1,5 @@
+import hashlib
+import json
 from html.parser import HTMLParser
 
 from kit.config import ToolError
@@ -54,32 +56,43 @@ def describe(question):
     form = QuestionForm(question.get("html", ""))
     fields = [a for a in form.inputs if a.get("name") and
               not a["name"].split("_", 1)[-1].startswith(":")]
-    controls = [a for a in fields if a.get("type") in {"radio", "checkbox"}]
+    controls = [a for a in fields if a.get("type") in {"radio", "checkbox"}
+                and not (a["type"] == "radio" and a.get("value") == "-1")]
     kinds = {a["type"] for a in controls}
     seq = next((a for a in form.inputs if a.get("name", "").endswith("_:sequencecheck")), None)
     options = [{"id": str(i), "text": form.label(a.get("aria-labelledby")) or
                 form.label(a.get("id")), "selected": "checked" in a}
                for i, a in enumerate(controls, 1)]
     valid = (question["type"] in CHOICE_TYPES and kinds in ({"radio"}, {"checkbox"}) and
-             seq is not None and all(o["text"] for o in options) and
+             seq is not None and seq.get("value") and all(o["text"] for o in options) and
+             not any("disabled" in a for a in controls) and
              not question.get("blockedbyprevious"))
     result = {k: question[k] for k in ("slot", "type", "questionnumber", "status") if k in question}
     result["text"] = form.label("question")
     result["format"] = "raw"
     if valid:
         result["format"] = "multiple" if kinds == {"checkbox"} else "single"
-    if valid:
         result["options"] = options
     return result, controls, seq
 
 
-def encode(questions, answers):
-    available = {str(q["slot"]): q for q in questions}
+def describe_page(questions):
+    forms = {str(q["slot"]): describe(q) for q in questions}
+    snapshot = []
+    for slot, (question, controls, seq) in forms.items():
+        if question["format"] != "raw":
+            values = [(a["name"], a.get("value")) for a in controls]
+            snapshot.append((slot, seq["name"], seq["value"], question["options"], values))
+    revision = hashlib.sha256(json.dumps(snapshot).encode()).hexdigest()
+    return forms, revision
+
+
+def encode(available, answers):
     fields = {}
     for slot, answer in answers.items():
         if slot not in available:
             raise ToolError("input", f"вопрос {slot} отсутствует на этой странице")
-        question, controls, seq = describe(available[slot])
+        question, controls, seq = available[slot]
         mode = question["format"]
         if mode == "raw":
             raise ToolError("input", f"вопрос {slot}: используйте сырые поля Moodle без --page")

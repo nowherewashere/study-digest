@@ -31,6 +31,11 @@ hidden assignments, the state of an answer, new files — is the client's job an
 | `core_comment_get_comments` | comments under my answer | `contextlevel=module`, `instanceid=<cmid>`, `component=assignsubmission_comments`, `itemid=<submission id>`, `area=submission_comments` |
 | `mod_quiz_get_quizzes_by_courses` | quizzes: open/close time, time limit, attempts | `courseids[]` |
 | `mod_quiz_get_user_attempts` | my quiz attempts | `quizid`, `status=all` |
+| `mod_quiz_get_quiz_access_information`, `mod_quiz_get_attempt_access_information` | general access, attempt limits and deadline | `quizid`, optional `attemptid` for the latter |
+| `mod_quiz_start_attempt` | start a new attempt | `quizid` |
+| `mod_quiz_get_attempt_data`, `mod_quiz_view_attempt` | read a page / update current page | `attemptid`, `page` |
+| `mod_quiz_get_attempt_summary` | check saved answers | `attemptid` |
+| `mod_quiz_save_attempt`, `mod_quiz_process_attempt` | save / finish | `attemptid`, `data[][name]`, `data[][value]`, `finishattempt=1` for finish |
 | `mod_choice_get_choices_by_courses`, `mod_choice_get_choice_options` | talk topic choices and whether one is chosen | `courseids[]`, `choiceid` |
 | `gradereport_user_get_grade_items` | grades and course total; a course with the gradebook hidden from students answers `nopermissiontoviewgrades`, and the digest then sums the grades of its assignments from `mod_assign_get_submission_status` | `courseid`, `userid` |
 | `core_calendar_get_action_events_by_timesort` | deadlines of all courses | `timesortfrom`, `timesortto`, `limitnum` ≤ 50, cursor `aftereventid` |
@@ -48,8 +53,6 @@ Course files are downloaded by plain GET: `<fileurl>&token=<token>`.
   RUDN services (`rudn_get_calendar_monthly_view`, `local_course_tasks_service`), each with its
   own token on the «Ключи безопасности» page; the mobile-service token does not open them.
 - **Course relevance by dates**: `enddate` is empty for almost every course.
-- **Taking quizzes** (`mod_quiz_start_attempt`, `save_attempt`, `process_attempt`) is technically
-  available but not used by design: answering a graded quiz for the student is not our job.
 
 ## Might be useful later
 

@@ -12,13 +12,15 @@ from .fakes import MoodleCase
 class QuizTest(MoodleCase):
     def run_quiz(self, *args):
         stdout = io.StringIO()
-        with contextlib.redirect_stdout(stdout):
+        with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(io.StringIO()):
             rc = main(build_parser(), lambda: self.cfg, ["--json", "quiz", *args])
-        return rc, json.loads(stdout.getvalue())
+        return rc, json.loads(stdout.getvalue() or "null")
 
-    def access(self):
+    def access(self, attempts=None, reasons=None, finished=False):
         self.net.reply("POST", "mod_quiz_get_quiz_access_information", {"canattempt": True})
-        self.net.reply("POST", "mod_quiz_get_user_attempts", {"attempts": []})
+        self.net.reply("POST", "mod_quiz_get_attempt_access_information",
+                       {"preventnewattemptreasons": reasons or [], "isfinished": finished})
+        self.net.reply("POST", "mod_quiz_get_user_attempts", {"attempts": attempts or []})
 
     def test_start_confirms_before_creating_attempt(self):
         self.access()
@@ -71,7 +73,8 @@ class QuizTest(MoodleCase):
             "mod_quiz_save_attempt", "data[0][value]=3", "data[1][name]=q15:4_choice0",
             "data[1][value]=0", "data[2][name]=q15:4_choice1", "data[2][value]=1",
         ), {"status": True})
-        rc, _ = self.run_quiz("answer", "15", "--page", "0", "--answers", str(answers), "--confirm")
+        rc, _ = self.run_quiz("answer", "15", "--page", "0", "--revision", page["revision"],
+                              "--answers", str(answers), "--confirm")
         self.assertEqual(rc, 0)
 
     def test_pace_uses_start_time_and_finishes_at_sixty_percent(self):
@@ -85,3 +88,105 @@ class QuizTest(MoodleCase):
         plan = pacing(1000, 100, 1020, [1, 2], 1019)
         self.assertEqual(plan["target_at"], 1018)
         self.assertEqual(plan["remaining_to_target_seconds"], 0)
+
+    def test_exhausted_attempts_override_general_capability(self):
+        for reasons, finished in [(["limit"], False), ([], True)]:
+            self.access(reasons=reasons, finished=finished)
+            self.assertFalse(self.run_quiz("status", "12")[1]["can_start"])
+            self.access(reasons=reasons, finished=finished)
+            self.assertEqual(self.run_quiz("start", "12", "--confirm")[0], 2)
+        self.assertFalse(self.net.calls("mod_quiz_start_attempt"))
+
+    def test_resume_last_attempt_without_creating_another(self):
+        active = {"id": 15, "state": "inprogress", "currentpage": 2}
+        self.access([active], ["limit"], True)
+        self.assertEqual(self.run_quiz("start", "12", "--confirm"), (0, {"attempt": active}))
+        self.assertFalse(self.net.calls("mod_quiz_start_attempt"))
+
+    def test_sequential_navigation_requires_confirm_and_never_retries(self):
+        self.assertEqual(self.run_quiz("advance", "15", "1")[0], 1)
+        self.assertEqual(self.net.sent, [])
+        for page in range(3):
+            if page:
+                self.net.reply("POST", ("mod_quiz_view_attempt", "attemptid=15", f"page={page}"),
+                               {"status": True})
+                self.assertEqual(self.run_quiz("advance", "15", str(page), "--confirm")[0], 0)
+                self.assertEqual(self.net.sent[-1]["retries"], 0)
+            self.net.reply("POST", ("mod_quiz_get_attempt_data", f"page={page}"),
+                           {"questions": [], "nextpage": page + 1 if page < 2 else -1})
+            self.assertEqual(self.run_quiz("page", "15", str(page))[0], 0)
+        self.assertEqual(len(self.net.calls("mod_quiz_view_attempt")), 2)
+
+    def radio_page(self, seq="1", checked=""):
+        html = (f'<input name="q15:4_:sequencecheck" value="{seq}">'
+                f'<input type="radio" name="q15:4_answer" value="0" id="a" {checked}>'
+                '<label for="a">Yes</label>'
+                '<input type="radio" name="q15:4_answer" value="-1" id="clear">'
+                '<label for="clear">Очистить мой выбор</label>')
+        self.net.reply("POST", "mod_quiz_get_attempt_data",
+                       {"questions": [{"slot": 4, "type": "multichoice", "html": html}]})
+
+    def test_radio_clear_is_not_an_answer(self):
+        self.radio_page()
+        page = self.run_quiz("page", "15", "0")[1]
+        self.assertEqual(page["questions"][0]["options"],
+                         [{"id": "1", "text": "Yes", "selected": False}])
+        path = self.tmp / "answers.json"
+        path.write_text('{"4":"2"}', encoding="utf-8")
+        self.radio_page()
+        args = ("answer", "15", "--page", "0", "--answers", str(path), "--confirm")
+        self.assertEqual(self.run_quiz(*args, "--revision", page["revision"])[0], 2)
+        self.assertEqual(self.run_quiz(*args)[0], 2)
+        self.assertFalse(self.net.calls("mod_quiz_save_attempt"))
+
+    def test_changed_sequence_or_selection_blocks_save_and_finish(self):
+        self.radio_page()
+        revision = self.run_quiz("page", "15", "0")[1]["revision"]
+        path = self.tmp / "answers.json"
+        path.write_text('{"4":"1"}', encoding="utf-8")
+        for seq, checked in [("2", ""), ("1", "checked")]:
+            self.radio_page(seq, checked)
+            rc, _ = self.run_quiz("answer", "15", "--page", "0", "--revision", revision,
+                                  "--answers", str(path), "--finish", "--confirm")
+            self.assertEqual(rc, 2)
+        self.assertFalse(self.net.calls("mod_quiz_process_attempt"))
+
+    def test_navigation_error_does_not_retry(self):
+        self.net.reply("POST", "mod_quiz_view_attempt",
+                       {"exception": "moodle_exception", "message": "Out of sequence access"})
+        self.assertEqual(self.run_quiz("advance", "15", "3", "--confirm")[0], 2)
+        self.assertEqual(self.net.sent[-1]["retries"], 0)
+
+    def test_pace_respects_attempt_specific_deadline(self):
+        self.net.reply("POST", "mod_quiz_get_user_attempts", {"attempts": [
+            {"id": 15, "state": "inprogress", "timestart": 1000}]})
+        self.net.reply("POST", "mod_quiz_get_quizzes_by_courses",
+                       {"quizzes": [{"id": 12, "timelimit": 100, "timeclose": 1200}]})
+        self.net.reply("POST", "mod_quiz_get_attempt_summary",
+                       {"questions": [{"slot": 1, "type": "multichoice"}]})
+        self.net.reply("POST", ("mod_quiz_get_attempt_access_information", "attemptid=15"),
+                       {"endtime": 1020})
+        rc, plan = self.run_quiz("pace", "12", "15")
+        self.assertEqual(rc, 0)
+        self.assertEqual(plan["target_at"], 1018)
+
+    def test_slot_answers_without_page_cannot_finalize(self):
+        path = self.tmp / "answers.json"
+        for data in ('{"4":"1"}', '{}', '[]', '{'):
+            path.write_text(data, encoding="utf-8")
+            rc, _ = self.run_quiz("answer", "15", "--answers", str(path), "--finish", "--confirm")
+            self.assertEqual(rc, 2)
+        self.assertEqual(self.net.sent, [])
+
+    def test_radio_option_maps_to_zero_with_original_sequence(self):
+        self.radio_page()
+        revision = self.run_quiz("page", "15", "0")[1]["revision"]
+        self.radio_page()
+        path = self.tmp / "answers.json"
+        path.write_text('{"4":"1"}', encoding="utf-8")
+        self.net.reply("POST", ("mod_quiz_save_attempt", "data[0][name]=q15:4_:sequencecheck",
+                                "data[0][value]=1", "data[1][name]=q15:4_answer",
+                                "data[1][value]=0"), {"status": True})
+        rc, _ = self.run_quiz("answer", "15", "--page", "0", "--revision", revision,
+                              "--answers", str(path), "--confirm")
+        self.assertEqual(rc, 0)
