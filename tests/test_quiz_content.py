@@ -98,6 +98,15 @@ class ContentTest(MoodleCase):
         self.assertIn("error", image)
         self.assertNotIn("path", image)
 
+    def test_moodle_flag_is_not_a_missing_diagram(self):
+        q = choice("/pluginfile.php/1/a.png")
+        q["html"] = ('<img class="questionflagimage" src="/theme/image.php/i/unflagged" alt="">'
+                     + q["html"])
+        shown = describe_page([q])[0]["3"][0]
+        self.assertEqual(len(shown["images"]), 3)
+        self.assertIn("[img:1]", shown["text"])
+        self.assertNotIn("inspect_html", shown)
+
     def test_query_file_and_prompt(self):
         self.net.reply("GET", "/webservice/pluginfile.php?file=%2F1%2Fa.png&token=", PNG)
         self.assertEqual(quiz_media.fetch(self.m, "/pluginfile.php?file=/1/a.png"), PNG)

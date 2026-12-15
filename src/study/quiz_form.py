@@ -26,12 +26,13 @@ class QuestionForm(HTMLParser):
 
     def handle_starttag(self, tag, attributes):
         attrs = dict(attributes)
+        classes = (attrs.get("class") or "").split()
         if tag == "input":
             self.inputs.append(attrs)
             if self.stack:
                 attrs["wrapper"] = next((keys[0] for tag_name, keys in reversed(self.stack)
                                          if tag_name == "label" and keys), None)
-        if tag == "img":
+        if tag == "img" and "questionflagimage" not in classes:
             marker = f"[img:{len(self.images) + 1}]"
             alt = attrs.get("alt") or ""
             source = attrs.get("data-src") or attrs.get("src") or ""
@@ -51,7 +52,6 @@ class QuestionForm(HTMLParser):
             keys.append(attrs.get("for"))
             if not any(keys):
                 keys.append(f"wrapped-{len(self.inputs)}")
-        classes = (attrs.get("class") or "").split()
         if "qtext" in classes:
             keys.append("question")
         if "prompt" in classes:

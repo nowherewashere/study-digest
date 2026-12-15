@@ -65,6 +65,8 @@ Every command has `--help`; `--json` before or after the command name gives the 
   `study quiz page <attemptid> <page> --json` (resume at `attempt.currentpage`).
   Inspect every `inspect_slots` entry. Open the local `images[].path` files, matching
   each `[img:N]` within its slot; letters and alt text are not substitutes for the image.
+  View transparent diagrams on white as well: black arrows and labels may otherwise
+  disappear. For example: `convert input.png -background white -alpha remove output.png`.
   Read `html` for `inspect_html` (tables, formulas, embedded controls, media). If
   `missing_images` is nonempty or content is unclear, check `page --raw` and the authorized
   Moodle view while time allows. Save known answers first. Do not silently skip unresolved
