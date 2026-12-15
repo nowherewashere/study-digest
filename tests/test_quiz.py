@@ -22,6 +22,22 @@ class QuizTest(MoodleCase):
                        {"preventnewattemptreasons": reasons or [], "isfinished": finished})
         self.net.reply("POST", "mod_quiz_get_user_attempts", {"attempts": attempts or []})
 
+    def test_page_reports_missing_image_even_with_nonempty_label(self):
+        html = ('<div class="qtext">Question</div><input name="q1:1_:sequencecheck" value="1">'
+                '<input type="radio" name="q1:1_answer" id="a" value="0">'
+                '<label for="a">a. <img src="https://other.example/a?token=private"></label>')
+        data = {"questions": [{"slot": 1, "type": "multichoice", "html": html}]}
+        self.net.reply("POST", "mod_quiz_get_attempt_data", data)
+        rc, page = self.run_quiz("page", "15", "0")
+        self.assertEqual(rc, 0)
+        self.assertEqual(page["inspect_slots"], [1])
+        self.assertEqual(page["missing_images"], ["1:[img:1]"])
+        self.assertEqual(page["questions"][0]["options"][0]["text"], "a. [img:1]")
+        self.net.reply("POST", "mod_quiz_get_attempt_data", data)
+        raw = self.run_quiz("page", "15", "0", "--raw")[1]
+        self.assertNotIn("private", json.dumps(raw))
+        self.assertNotIn("private", json.dumps(page))
+
     def test_start_confirms_before_creating_attempt(self):
         self.access()
         self.assertEqual(self.run_quiz("start", "12")[0], 1)

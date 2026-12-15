@@ -6,7 +6,7 @@ import time
 from kit.cli import add, confirm_gate, read_text
 from kit.config import ToolError
 
-from . import quiz_form
+from . import quiz_form, quiz_media
 from .fmt import moment
 from .moodle import Moodle
 
@@ -61,10 +61,20 @@ def read_page(moodle, args):
 
 
 def page(cfg, args):
-    data = read_page(Moodle(cfg), args)
-    if not args.raw:
+    moodle = Moodle(cfg)
+    data = read_page(moodle, args)
+    if args.raw:
+        for question in data["questions"]:
+            if question.get("html"):
+                question["html"] = quiz_media.redact(question["html"])
+    else:
         forms, data["revision"] = quiz_form.describe_page(data["questions"])
         data["questions"] = [question for question, _, _ in forms.values()]
+        quiz_media.resolve(moodle, data["questions"])
+        data["inspect_slots"] = [q["slot"] for q in data["questions"]
+                                 if q.get("images") or q.get("inspect_html")]
+        data["missing_images"] = [f'{q["slot"]}:{img["id"]}' for q in data["questions"]
+                                  for img in q.get("images", []) if "error" in img]
     return result(data)
 
 

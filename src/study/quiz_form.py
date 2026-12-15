@@ -1,11 +1,15 @@
 import hashlib
 import json
+import re
 from html.parser import HTMLParser
 
 from kit.config import ToolError
 
+from .quiz_media import redact
+
 VOID = {"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta",
         "param", "source", "track", "wbr"}
+SCRIPT = re.compile(r"<script\b[^>]*>.*?</script\s*>", re.I | re.S)
 CHOICE_TYPES = {"multichoice", "multichoicerudn", "truefalse"}
 
 
@@ -15,6 +19,8 @@ class QuestionForm(HTMLParser):
         self.stack = []
         self.text = {}
         self.inputs = []
+        self.images = []
+        self.rich = set()
         self.feed(html)
         self.close()
 
@@ -22,15 +28,34 @@ class QuestionForm(HTMLParser):
         attrs = dict(attributes)
         if tag == "input":
             self.inputs.append(attrs)
-        if tag == "img" and attrs.get("alt"):
-            self.handle_data(attrs["alt"])
+            if self.stack:
+                attrs["wrapper"] = next((keys[0] for tag_name, keys in reversed(self.stack)
+                                         if tag_name == "label" and keys), None)
+        if tag == "img":
+            marker = f"[img:{len(self.images) + 1}]"
+            alt = attrs.get("alt") or ""
+            source = attrs.get("data-src") or attrs.get("src") or ""
+            self.images.append({"id": marker, "source": source, "alt": alt})
+            self.handle_data(f"{marker} {alt}")
+        if tag in {"table", "pre", "code", "math", "sup", "sub", "svg", "canvas",
+                   "audio", "video", "source", "iframe", "object", "embed", "picture",
+                   "select", "textarea", "a", "ol", "ul", "del", "s", "strike", "mark",
+                   "strong", "em", "b", "i", "u", "br", "style"}:
+            self.rich.add(tag)
+        if "url(" in (attrs.get("style") or "") or "srcset" in attrs:
+            self.rich.add("visual")
         if tag in VOID:
             return
         keys = [attrs.get("id")]
         if tag == "label":
             keys.append(attrs.get("for"))
-        if "qtext" in (attrs.get("class") or "").split():
+            if not any(keys):
+                keys.append(f"wrapped-{len(self.inputs)}")
+        classes = (attrs.get("class") or "").split()
+        if "qtext" in classes:
             keys.append("question")
+        if "prompt" in classes:
+            keys.append("prompt")
         self.stack.append((tag, [key for key in keys if key]))
 
     def handle_startendtag(self, tag, attributes):
@@ -49,11 +74,13 @@ class QuestionForm(HTMLParser):
                 self.text.setdefault(key, []).append(data)
 
     def label(self, key):
-        return " ".join(" ".join(self.text.get(key, [])).split())
+        parts = [part for name in (key or "").split() for part in self.text.get(name, [])]
+        return " ".join(" ".join(parts).split())
 
 
 def describe(question):
-    form = QuestionForm(question.get("html", ""))
+    html = question.get("html") or ""
+    form = QuestionForm(html)
     fields = [a for a in form.inputs if a.get("name") and
               not a["name"].split("_", 1)[-1].startswith(":")]
     controls = [a for a in fields if a.get("type") in {"radio", "checkbox"}
@@ -61,18 +88,32 @@ def describe(question):
     kinds = {a["type"] for a in controls}
     seq = next((a for a in form.inputs if a.get("name", "").endswith("_:sequencecheck")), None)
     options = [{"id": str(i), "text": form.label(a.get("aria-labelledby")) or
-                form.label(a.get("id")), "selected": "checked" in a}
+                form.label(a.get("id")) or form.label(a.get("wrapper")),
+                "selected": "checked" in a}
                for i, a in enumerate(controls, 1)]
-    valid = (question["type"] in CHOICE_TYPES and kinds in ({"radio"}, {"checkbox"}) and
+    valid = (question.get("type") in CHOICE_TYPES and kinds in ({"radio"}, {"checkbox"}) and
              seq is not None and seq.get("value") and all(o["text"] for o in options) and
              not any("disabled" in a for a in controls) and
              not question.get("blockedbyprevious"))
-    result = {k: question[k] for k in ("slot", "type", "questionnumber", "status") if k in question}
+    result = {k: v for k, v in question.items() if k != "html"}
     result["text"] = form.label("question")
+    if form.label("prompt"):
+        result["prompt"] = form.label("prompt")
     result["format"] = "raw"
     if valid:
         result["format"] = "multiple" if kinds == {"checkbox"} else "single"
         result["options"] = options
+    if form.images:
+        result["images"] = form.images
+        if any(img["id"] not in result["text"] and
+               not any(img["id"] in o["text"] for o in options) for img in form.images):
+            form.rich.add("unmapped-image")
+    if not result["text"] or result["format"] == "raw":
+        form.rich.add("form")
+    if form.rich:
+        result["inspect_html"] = sorted(form.rich)
+        markup = re.sub(r"""data:image/[^\s'"]+""", "data:image/…", SCRIPT.sub("", html))
+        result["html"] = redact(markup)
     return result, controls, seq
 
 
@@ -82,7 +123,9 @@ def describe_page(questions):
     for slot, (question, controls, seq) in forms.items():
         if question["format"] != "raw":
             values = [(a["name"], a.get("value")) for a in controls]
-            snapshot.append((slot, seq["name"], seq["value"], question["options"], values))
+            snapshot.append((slot, seq["name"], seq["value"], question["text"],
+                             question.get("prompt"), question["options"],
+                             question.get("images"), values))
     revision = hashlib.sha256(json.dumps(snapshot).encode()).hexdigest()
     return forms, revision
 

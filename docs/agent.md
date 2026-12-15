@@ -63,6 +63,12 @@ Every command has `--help`; `--json` before or after the command name gives the 
   from the browser URL.
 - For an authorized attempt, use `study quiz start <quizid> --confirm`, then
   `study quiz page <attemptid> <page> --json` (resume at `attempt.currentpage`).
+  Inspect every `inspect_slots` entry. Open the local `images[].path` files, matching
+  each `[img:N]` within its slot; letters and alt text are not substitutes for the image.
+  Read `html` for `inspect_html` (tables, formulas, embedded controls, media). If
+  `missing_images` is nonempty or content is unclear, check `page --raw` and the authorized
+  Moodle view while time allows. Save known answers first. Do not silently skip unresolved
+  slots, advance past them or submit a partial attempt without the user's authorization.
   Save slot-to-option JSON with
   `study quiz answer <attemptid> --page <page> --revision <revision> --answers - --confirm`
   (`-` reads stdin). Use the revision from that page; on conflict reread and reconcile.
