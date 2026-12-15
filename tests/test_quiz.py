@@ -1,6 +1,7 @@
 import contextlib
 import io
 import json
+from unittest.mock import patch
 
 from kit.cli import main
 from study.cli import build_parser
@@ -93,11 +94,16 @@ class QuizTest(MoodleCase):
                               "--answers", str(answers), "--confirm")
         self.assertEqual(rc, 0)
 
-    def test_pace_uses_start_time_and_finishes_at_sixty_percent(self):
-        plan = pacing(1000, 100, 1200, [1, 3, 4], 1015)
-        self.assertEqual(plan["target_at"], 1060)
-        self.assertEqual(plan["remaining_to_target_seconds"], 45)
-        self.assertEqual(plan["checkpoints"][-1], {"slot": 4, "at": 1060})
+    def test_pace_draws_one_percentage_and_counts_from_server_start(self):
+        for percent in (55, 67, 80):
+            with self.subTest(percent=percent), patch("study.quiz.random.randint",
+                                                      return_value=percent) as draw:
+                plan = pacing(1000, 200, 1300, [1, 3, 4], 1015)
+                draw.assert_called_once_with(55, 80)
+                target = 1000 + 2 * percent
+                self.assertEqual(plan["target_at"], target)
+                self.assertEqual(plan["remaining_to_target_seconds"], target - 1015)
+                self.assertEqual(plan["checkpoints"][-1], {"slot": 4, "at": target})
 
     def test_pace_without_timer_and_near_close(self):
         self.assertEqual(pacing(1000, 0, 0, [1, 2], 1000)["target_at"], 1030)

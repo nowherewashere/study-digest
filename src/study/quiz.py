@@ -95,7 +95,7 @@ def summary(cfg, args):
 
 
 def pacing(started, limit, closes, slots, now):
-    total = round(limit * 0.6) if limit else 15 * len(slots)
+    total = round(limit * random.randint(55, 80) / 100) if limit else 15 * len(slots)  # noqa: S311
     deadline = min(closes, started + limit) if closes and limit else closes or (
         started + limit if limit else 0)
     target = started + total

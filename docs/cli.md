@@ -66,10 +66,13 @@ arguments); `130` interrupted.
   `study quiz answer <attemptid> --finish --confirm` submits the saved answers.
 
 `study quiz pace <quizid> <attemptid> --json` computes a pacing plan once after
-starting the attempt. The target is 60% of the timer from the server's start time,
-or 15 seconds per answerable question when no timer exists. A closing deadline can
-move the target earlier. The remaining time is split across slots with mild random
-variation. `checkpoints[].at` and `target_at` are Unix timestamps. The command
+starting the attempt. Each invocation draws a uniform integer percentage from 55 to 80
+inclusive for timed quizzes. The target is that fraction of the time limit, rounded
+to seconds and counted from the server's start time. Reuse the plan; calling again
+draws a new one. Without a timer, allow 15 seconds per answerable question.
+A closing deadline can move the target earlier. Each slot gets a random weight
+from 0.75 to 1.25; the remaining time is divided in proportion to these weights.
+`checkpoints[].at` and `target_at` are Unix timestamps. The command
 does not wait or write: save each page around its last slot's checkpoint and finish
 around the target, skipping any waits that have already elapsed.
 
