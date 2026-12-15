@@ -1,5 +1,7 @@
 import base64
 import re
+import shutil
+import subprocess
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -40,9 +42,30 @@ def fetch(moodle, source):
 
 
 def extension(data):
+    if re.match(rb"^(?:\xef\xbb\xbf)?\s*(?:<\?xml[^>]*>\s*)?(?:<!--.*?-->\s*)*<svg[\s>]",
+                data[:4096], re.S):
+        return "svg"
     if data.startswith(b"RIFF") and data[8:12] == b"WEBP":
         return "webp"
     return next((ext for sig, ext in SIGNATURES.items() if data.startswith(sig)), None)
+
+
+def save_image(path, data):
+    path.write_bytes(data)
+    if path.suffix != ".svg":
+        return {"path": str(path)}
+    result = {"svg": str(path)}
+    renderer = shutil.which("gdk-pixbuf-thumbnailer")
+    png = path.with_suffix(".png")
+    if renderer:
+        try:
+            subprocess.run([renderer, "-s", "1600", str(path), str(png)], timeout=3,
+                           check=True, capture_output=True)
+            if extension(png.read_bytes()) == "png":
+                return {**result, "path": str(png)}
+        except (OSError, subprocess.SubprocessError):
+            pass
+    return {**result, "error": "SVG сохранён без PNG; проверьте исходный файл"}
 
 
 def resolve(moodle, questions):
@@ -66,13 +89,12 @@ def resolve(moodle, questions):
                 try:
                     folder = folder or Path(tempfile.mkdtemp(prefix="study-quiz-"))
                     path = folder / f"{i + 1}.{ext}"
-                    path.write_bytes(data)
-                    results[sources[i]] = str(path)
+                    results[sources[i]] = save_image(path, data)
                 except OSError:
                     continue
     for img in images:
         source = img.pop("source")
         if source in results:
-            img["path"] = results[source]
+            img.update(results[source])
         else:
             img["error"] = "Не удалось получить изображение; проверьте HTML и страницу ТУИС"

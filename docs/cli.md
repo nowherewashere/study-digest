@@ -38,7 +38,9 @@ arguments); `130` interrupted.
   Check `inspect_slots` before answering. Within each slot, match markers like `[img:2]`
   to `images[].id` and open the corresponding absolute `path`. Each page read saves raster
   images in a private temporary directory; remove it when done. Inline image data and
-  same-site Moodle pluginfile images are supported. External URLs are not fetched.
+  same-site Moodle pluginfile images are supported. For SVG images, `svg` points to
+  the original and `path` to a PNG preview when gdk-pixbuf-thumbnailer is available.
+  Otherwise inspect the saved SVG as text. External URLs are not fetched.
   `missing_images` lists slot and marker for every failed download, including HTML login
   pages. A file path alone does not guarantee that an image is readable.
   `inspect_html` flags markup that plain text can lose (tables, exponents, code, audio,

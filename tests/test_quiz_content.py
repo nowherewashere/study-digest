@@ -74,6 +74,30 @@ class ContentTest(MoodleCase):
         self.assertNotIn("init()", shown["html"])
         self.assertTrue({"table", "sup", "audio", "math"} <= set(shown["inspect_html"]))
 
+    def test_svg_with_renderer_keeps_original_and_png(self):
+        def render(args, **_kwargs):
+            Path(args[-1]).write_bytes(PNG)
+
+        patch(self, quiz_media.shutil, "which", lambda _name: "/bin/renderer")
+        patch(self, quiz_media.subprocess, "run", render)
+        svg = b'<svg xmlns="http://www.w3.org/2000/svg"></svg>'
+        self.net.reply("GET", "/diagram.svg?", svg)
+        image = {"source": "/pluginfile.php/1/diagram.svg"}
+        quiz_media.resolve(self.m, [{"images": [image]}])
+        self.assertEqual(Path(image["svg"]).read_bytes(), svg)
+        self.assertEqual(Path(image["path"]).read_bytes(), PNG)
+        self.assertNotIn("error", image)
+
+    def test_svg_without_renderer_preserves_source_and_warns(self):
+        patch(self, quiz_media.shutil, "which", lambda _name: None)
+        svg = b'<?xml version="1.0"?>\n<svg xmlns="http://www.w3.org/2000/svg"></svg>'
+        self.net.reply("GET", "/diagram.svg?", svg)
+        image = {"source": "/pluginfile.php/1/diagram.svg"}
+        quiz_media.resolve(self.m, [{"images": [image]}])
+        self.assertEqual(Path(image["svg"]).read_bytes(), svg)
+        self.assertIn("error", image)
+        self.assertNotIn("path", image)
+
     def test_query_file_and_prompt(self):
         self.net.reply("GET", "/webservice/pluginfile.php?file=%2F1%2Fa.png&token=", PNG)
         self.assertEqual(quiz_media.fetch(self.m, "/pluginfile.php?file=/1/a.png"), PNG)
