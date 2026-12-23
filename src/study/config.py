@@ -23,6 +23,16 @@ class Course:
         return {"id": self.id, "code": self.code, "title": self.title}
 
 
+def course_of(cfg, value):
+    codes = cfg.codes()
+    if str(value).isdigit():
+        return Course(int(value), codes.get(int(value)))
+    cid = next((i for i, c in codes.items() if c == value), None)
+    if cid is None:
+        raise ToolError("config", f"нет курса «{value}» (config.env: CODE <id> {value})")
+    return Course(cid, value)
+
+
 class Config(Env):
     DEFAULTS: ClassVar[dict] = {
         **Env.DEFAULTS,

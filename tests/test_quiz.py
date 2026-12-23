@@ -212,3 +212,208 @@ class QuizTest(MoodleCase):
         rc, _ = self.run_quiz("answer", "15", "--page", "0", "--revision", revision,
                               "--answers", str(path), "--confirm")
         self.assertEqual(rc, 0)
+
+    def short(self, value="", slot=4, kind="shortanswer", extra=""):
+        html = (f'<div class="qtext">Fill in</div><input name="q15:{slot}_:sequencecheck"'
+                f' value="1"><input type="text" name="q15:{slot}_answer" value="{value}"'
+                f' {extra}>')
+        return {"slot": slot, "type": kind, "html": html}
+
+    def page_reply(self, *questions, target=1, page=0):
+        self.net.reply("POST", ("mod_quiz_get_attempt_data", f"page={page}"),
+                       {"questions": list(questions), "nextpage": target,
+                        "attempt": {"id": 15, "state": "inprogress", "currentpage": page}})
+
+    def step(self, *questions, answers=None, target=1):
+        self.page_reply(*questions, target=target)
+        revision = self.run_quiz("page", "15", "0")[1]["revision"]
+        path = self.tmp / "answers.json"
+        path.write_text(json.dumps(answers or {"4": "a & b"}), encoding="utf-8")
+        return ("answer", "15", "--page", "0", "--revision", revision, "--answers", str(path))
+
+    def test_next_verifies_all_slots_and_renders_next_page(self):
+        questions = [self.short(), self.short("0", 5, "numerical")]
+        args = self.step(*questions)
+        self.page_reply(*questions)
+        self.net.reply("POST", ("mod_quiz_save_attempt", "data[0][name]=q15:4_:sequencecheck",
+                                "data[1][name]=q15:4_answer", "data[1][value]=a & b"),
+                       {"status": True})
+        self.page_reply(self.short("a &amp; b"), questions[1])
+        self.net.reply("POST", ("mod_quiz_view_attempt", "page=1"), {"status": True})
+        self.page_reply(self.short("2", 7, "numerical"), target=-1, page=1)
+        rc, out = self.run_quiz(*args, "--next", "--confirm")
+        self.assertEqual(rc, 0)
+        self.assertTrue(out["verified"] and out["advanced"])
+        self.assertEqual(out["page"]["questions"][0]["answer"], "2")
+        self.assertIn("revision", out["page"])
+        self.assertEqual(out["page"]["inspect_slots"], [])
+
+    def test_next_stops_on_changed_earlier_answer_or_navigation(self):
+        questions = [self.short(), self.short("old", 5)]
+        args = self.step(*questions)
+        for value, target in [("changed", 1), ("old", -1)]:
+            self.page_reply(*questions)
+            self.net.reply("POST", "mod_quiz_save_attempt", {"status": True})
+            self.page_reply(self.short("a &amp; b"), self.short(value, 5), target=target)
+            rc, out = self.run_quiz(*args, "--next", "--confirm")
+            self.assertEqual(rc, 2)
+            self.assertEqual(out["stage"], "verify")
+            self.assertTrue(out["saved"])
+            self.assertFalse(out["advanced"])
+        self.assertFalse(self.net.calls("mod_quiz_view_attempt"))
+
+    def test_verify_partial_page_but_never_advance_it(self):
+        questions = [self.short(), self.short("", 5)]
+        args = self.step(*questions)
+        self.page_reply(*questions)
+        self.assertEqual(self.run_quiz(*args, "--next", "--confirm")[0], 2)
+        self.page_reply(*questions)
+        self.net.reply("POST", "mod_quiz_save_attempt", {"status": True})
+        self.page_reply(self.short("a &amp; b"), questions[1])
+        rc, out = self.run_quiz(*args, "--verify", "--confirm")
+        self.assertEqual(rc, 0)
+        self.assertTrue(out["verified"])
+        self.assertFalse(out["advanced"])
+
+    def test_next_never_finishes_or_writes_during_preview(self):
+        args = self.step(self.short(), target=-1)
+        self.page_reply(self.short(), target=-1)
+        self.assertEqual(self.run_quiz(*args, "--next")[0], 1)
+        self.assertEqual(self.run_quiz(*args, "--next", "--finish", "--confirm")[0], 2)
+        self.page_reply(self.short(), target=-1)
+        self.net.reply("POST", "mod_quiz_save_attempt", {"status": True})
+        self.page_reply(self.short("a &amp; b"), target=-1)
+        rc, out = self.run_quiz(*args, "--next", "--confirm")
+        self.assertEqual(rc, 0)
+        self.assertEqual(out["nextpage"], -1)
+        self.assertFalse(out["advanced"])
+        self.assertFalse(self.net.calls("mod_quiz_process_attempt"))
+
+    def test_changed_text_and_complex_inputs_are_not_written(self):
+        args = self.step(self.short())
+        self.page_reply(self.short("another"))
+        self.assertEqual(self.run_quiz(*args, "--confirm")[0], 2)
+        for extra in ("readonly", "disabled", '><select name="unit"></select'):
+            self.page_reply(self.short(extra=extra))
+            question = self.run_quiz("page", "15", "0")[1]["questions"][0]
+            self.assertEqual(question["format"], "raw")
+        self.assertFalse(self.net.calls("mod_quiz_save_attempt"))
+
+    def test_uncertain_navigation_reports_stage_without_retry(self):
+        args = self.step(self.short())
+        self.page_reply(self.short())
+        self.net.reply("POST", "mod_quiz_save_attempt", {"status": True})
+        self.page_reply(self.short("a &amp; b"))
+        self.net.reply("POST", "mod_quiz_view_attempt", {"exception": "error"})
+        rc, out = self.run_quiz(*args, "--next", "--confirm")
+        self.assertEqual(rc, 2)
+        self.assertEqual(out["stage"], "advance")
+        self.assertIsNone(out["advanced"])
+        self.assertTrue(out["verified"])
+        self.assertEqual(self.net.sent[-1]["retries"], 0)
+
+    def test_quiz_grades_distinguish_unpublished_missing_and_zero(self):
+        self.net.reply("POST", ("mod_quiz_get_quizzes_by_courses", "courseids[0]=1"),
+                       {"quizzes": [{"id": i, "name": "Test"} for i in (1, 2, 3, 4)]})
+        self.net.reply("POST", "core_webservice_get_site_info", {"userid": 42})
+        items = [{"itemmodule": "quiz", "iteminstance": 1, "graderaw": 0},
+                 {"itemmodule": "quiz", "iteminstance": 2, "graderaw": None},
+                 {"itemmodule": "assign", "iteminstance": 3, "graderaw": 5}]
+        self.net.reply("POST", ("gradereport_user_get_grade_items", "userid=42"),
+                       {"usergrades": [{"userid": 42, "gradeitems": items}]})
+        rc, rows = self.run_quiz("grades", "--course", "1", "1", "2", "3")
+        self.assertEqual(rc, 0)
+        self.assertEqual([r["state"] for r in rows], ["graded", "ungraded", "missing"])
+        self.assertEqual(rows[0]["grade"], 0)
+
+    def test_quiz_list_only_requests_selected_histories(self):
+        self.net.reply("POST", "mod_quiz_get_quizzes_by_courses", {"quizzes": [
+            {"id": 1, "name": "Test"}, {"id": 2, "name": "Test"}]})
+        self.net.reply("POST", ("mod_quiz_get_user_attempts", "quizid=2"),
+                       {"attempts": [{"id": 77, "state": "finished"}]})
+        rc, rows = self.run_quiz("list", "--course", "1", "2", "--with-attempts")
+        self.assertEqual(rc, 0)
+        self.assertEqual(rows[0]["history"][0]["id"], 77)
+
+    def test_invalid_and_mismatched_answers_stop_before_navigation(self):
+        args = self.step(self.short())
+        invalid = self.short("a &amp; b")
+        invalid["state"] = "invalid"
+        markup = self.short("a &amp; b")
+        markup["html"] = '<div class="que invalid">' + markup["html"] + '</div>'
+        for saved in (invalid, markup, self.short("wrong")):
+            self.page_reply(self.short())
+            self.net.reply("POST", "mod_quiz_save_attempt", {"status": True})
+            self.page_reply(saved)
+            rc, out = self.run_quiz(*args, "--confirm", "--next")
+            self.assertEqual(rc, 2)
+            self.assertFalse(out["verified"])
+        self.assertFalse(self.net.calls("mod_quiz_view_attempt"))
+
+    def test_next_checks_multiple_in_any_order_and_radio_by_option_id(self):
+        def choices(kind, slot, checked):
+            html = f'<input name="q15:{slot}_:sequencecheck" value="1">'
+            for i in range(2):
+                name = "answer" if kind == "radio" else f"choice{i}"
+                attr = "checked" if i in checked else ""
+                html += (f'<input type="{kind}" name="q15:{slot}_{name}" value="{i}"'
+                         f' id="a{i}" {attr}><label for="a{i}">option {i}</label>')
+            return {"slot": slot, "type": "multichoice", "html": html}
+
+        blank = [choices("radio", 4, []), choices("checkbox", 5, [])]
+        args = self.step(*blank, answers={"4": "1", "5": ["2", "1"]}, target=-1)
+        self.page_reply(*blank, target=-1)
+        self.net.reply("POST", "mod_quiz_save_attempt", {"status": True})
+        self.page_reply(choices("radio", 4, [0]), choices("checkbox", 5, [0, 1]), target=-1)
+        rc, out = self.run_quiz(*args, "--next", "--confirm")
+        self.assertEqual(rc, 0)
+        self.assertTrue(out["verified"])
+
+    def test_read_error_after_navigation_preserves_progress(self):
+        args = self.step(self.short())
+        self.page_reply(self.short())
+        self.net.reply("POST", "mod_quiz_save_attempt", {"status": True})
+        self.page_reply(self.short("a &amp; b"))
+        self.net.reply("POST", "mod_quiz_view_attempt", {"status": True})
+        self.net.reply("POST", "mod_quiz_get_attempt_data", {"exception": "error"})
+        rc, out = self.run_quiz(*args, "--next", "--confirm")
+        self.assertEqual(rc, 2)
+        self.assertEqual(out["stage"], "read")
+        self.assertTrue(out["advanced"])
+        self.assertNotIn("page", out)
+
+    def test_refuse_duplicate_slots_in_json(self):
+        with patch("sys.stdin", io.StringIO('{"4":"first","4":"last"}')):
+            rc, _ = self.run_quiz("answer", "15", "--page", "0", "--revision", "r",
+                                  "--answers", "-", "--confirm")
+        self.assertEqual(rc, 2)
+        self.assertFalse(self.net.sent)
+
+    def test_raw_flag_data_redacts_session_key(self):
+        q = self.short()
+        q["html"] += '<input value="slot=4&amp;sesskey=private&amp;newstate=">'
+        self.page_reply(q)
+        self.assertNotIn("private", json.dumps(self.run_quiz("page", "15", "0", "--raw")))
+
+    def test_realistic_text_form_ignores_flag_and_changing_wrapper_id(self):
+        def question(wrapper):
+            q = self.short()
+            q["html"] = (f'<div id="{wrapper}"><input name="q15:4_:flagged" type="checkbox">'
+                         '<input class="questionflagpostdata" value="slot=4&amp;sesskey=key">'
+                         '<br>' + q["html"] + '</div>')
+            return q
+
+        args = self.step(question("dynamic1"))
+        self.page_reply(question("dynamic2"))
+        self.assertEqual(self.run_quiz(*args, "--next")[0], 1)
+
+    def test_failed_save_does_not_verify_or_advance(self):
+        args = self.step(self.short())
+        self.page_reply(self.short())
+        self.net.reply("POST", "mod_quiz_save_attempt", {"status": False})
+        rc, out = self.run_quiz(*args, "--next", "--confirm")
+        self.assertEqual(rc, 2)
+        self.assertEqual(out["stage"], "save")
+        self.assertIsNone(out["saved"])
+        self.assertFalse(out["verified"] or out["advanced"])
+        self.assertEqual(self.net.sent[-1]["retries"], 0)

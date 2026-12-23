@@ -58,6 +58,9 @@ Every command has `--help`; `--json` before or after the command name gives the 
 
 ## Moodle quizzes
 
+- Find IDs with `study quiz list --course <course> --with-attempts --json`.
+  Read grades with `study quiz grades --course <course> [quizid ...] --json`.
+  An absent grade does not mean an attempt is unfinished.
 - Use `study quiz status <quizid>` to check access and attempts without starting one.
   Check `can_start` for new attempts. Confirm the account with `study me`. A Moodle quiz ID is not the course module ID
   from the browser URL.
@@ -71,10 +74,14 @@ Every command has `--help`; `--json` before or after the command name gives the 
   `missing_images` is nonempty or content is unclear, check `page --raw` and the authorized
   Moodle view while time allows. Save known answers first. Do not silently skip unresolved
   slots, advance past them or submit a partial attempt without the user's authorization.
-  Save slot-to-option JSON with
-  `study quiz answer <attemptid> --page <page> --revision <revision> --answers - --confirm`
-  (`-` reads stdin). Use the revision from that page; on conflict reread and reconcile.
-  Check saved answers before `study quiz advance <attemptid> <nextpage> --confirm`.
+  Map slots to option IDs (array for multiple) or strings for shortanswer and simple
+  numerical questions. For a complete page use
+  `study quiz answer <attemptid> --page <page> --revision <revision> --answers - --next --confirm --json`
+  (stdin JSON). This verifies all saved answers and returns the next page under `page`;
+  inspect it as above and use its own revision. For partial saves or to stay on the page
+  replace `--next` with `--verify`. On conflict or failure check the stage and current
+  page, reread and reconcile before retrying. For manual navigation check saved answers
+  before `study quiz advance <attemptid> <nextpage> --confirm`.
   Stop advancing at `nextpage=-1`; sequential quizzes may forbid going back.
   For unsupported question types, use `page --raw` and the
   exact Moodle form fields without `--page`. See `docs/cli.md`, «Moodle quizzes».

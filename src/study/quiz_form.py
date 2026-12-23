@@ -21,12 +21,15 @@ class QuestionForm(HTMLParser):
         self.inputs = []
         self.images = []
         self.rich = set()
+        self.invalid = False
         self.feed(html)
         self.close()
 
     def handle_starttag(self, tag, attributes):
         attrs = dict(attributes)
         classes = (attrs.get("class") or "").split()
+        if ("que" in classes and "invalid" in classes) or "validationerror" in classes:
+            self.invalid = True
         if tag == "input":
             self.inputs.append(attrs)
             if self.stack:
@@ -97,12 +100,23 @@ def describe(question):
              not question.get("blockedbyprevious"))
     result = {k: v for k, v in question.items() if k != "html"}
     result["text"] = form.label("question")
+    if form.invalid:
+        result["invalid"] = True
     if form.label("prompt"):
         result["prompt"] = form.label("prompt")
     result["format"] = "raw"
     if valid:
         result["format"] = "multiple" if kinds == {"checkbox"} else "single"
         result["options"] = options
+    elif (question.get("type") in {"shortanswer", "numerical"} and seq
+          and seq.get("value") and not question.get("blockedbyprevious")
+          and len(fields) == 1 and fields[0].get("type") == "text"
+          and fields[0]["name"] == seq["name"].split("_:")[0] + "_answer"
+          and not {"disabled", "readonly"}.intersection(fields[0])
+          and not {"select", "textarea"}.intersection(form.rich)):
+        controls = fields
+        result["format"] = question["type"]
+        result["answer"] = fields[0].get("value") or ""
     if form.images:
         result["images"] = form.images
         if any(img["id"] not in result["text"] and
@@ -117,15 +131,32 @@ def describe(question):
     return result, controls, seq
 
 
+def identity(form):
+    question, controls, seq = form
+    choices = [(o["id"], o["text"]) for o in question.get("options", [])]
+    values = [(a["name"], a.get("value") if choices else None) for a in controls]
+    return (question["slot"], question.get("type"), question["format"], question["text"],
+            question.get("prompt"), question.get("images"), choices, values,
+            seq and seq["name"])
+
+
+def current(question):
+    if question["format"] == "raw":
+        return None
+    if question["format"] in {"shortanswer", "numerical"}:
+        return question.get("answer")
+    selected = [o["id"] for o in question["options"] if o["selected"]]
+    if question["format"] == "single":
+        return selected[0] if len(selected) == 1 else None
+    return sorted(selected)
+
+
 def describe_page(questions):
     forms = {str(q["slot"]): describe(q) for q in questions}
-    snapshot = []
-    for slot, (question, controls, seq) in forms.items():
-        if question["format"] != "raw":
-            values = [(a["name"], a.get("value")) for a in controls]
-            snapshot.append((slot, seq["name"], seq["value"], question["text"],
-                             question.get("prompt"), question["options"],
-                             question.get("images"), values))
+    if len(forms) != len(questions):
+        raise ToolError("moodle", "повторяющийся слот на странице")
+    snapshot = [(identity(form), form[2] and form[2].get("value"), current(form[0]),
+                 form[0].get("inspect_html"), form[0].get("invalid")) for form in forms.values()]
     revision = hashlib.sha256(json.dumps(snapshot).encode()).hexdigest()
     return forms, revision
 
@@ -139,11 +170,19 @@ def encode(available, answers):
         mode = question["format"]
         if mode == "raw":
             raise ToolError("input", f"вопрос {slot}: используйте сырые поля Moodle без --page")
+        if mode in {"shortanswer", "numerical"}:
+            if not isinstance(answer, str) or any(c in answer for c in "\r\n\x00"):
+                raise ToolError("input", f"вопрос {slot}: нужна одна строка")
+            fields[seq["name"]] = seq["value"]
+            fields[controls[0]["name"]] = answer
+            continue
         selected = [answer] if mode == "single" else answer
         nodes = {option["id"]: node for option, node in zip(question["options"], controls)}
         if not isinstance(selected, list) or not all(
                 isinstance(value, str) and value in nodes for value in selected):
             raise ToolError("input", f"вопрос {slot}: неверный формат или номер варианта")
+        if len(set(selected)) != len(selected):
+            raise ToolError("input", f"вопрос {slot}: нужны разные номера вариантов")
         fields[seq["name"]] = seq["value"]
         if mode == "multiple":
             fields.update((node["name"], "0") for node in nodes.values())

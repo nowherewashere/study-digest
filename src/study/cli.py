@@ -7,20 +7,10 @@ from kit.cli import add, confirm_gate, main as run, parser, read_text, table
 from kit.config import ToolError, soft
 
 from . import agent, assigns, courses, digest, files, quiz, setup, task, update
-from .config import Config, Course
+from .config import Config, course_of
 from .fmt import failures, moment, plain
 from .moodle import (SUBMISSION, Moodle, accepts, accepts_line, check_state, check_submission,
                      mb, submission_state)
-
-
-def course_of(cfg, value):
-    codes = cfg.codes()
-    if str(value).isdigit():
-        return Course(int(value), codes.get(int(value)))
-    cid = next((i for i, c in codes.items() if c == value), None)
-    if cid is None:
-        raise ToolError("config", f"нет курса «{value}» (config.env: CODE <id> {value})")
-    return Course(cid, value)
 
 
 def kv(pairs):

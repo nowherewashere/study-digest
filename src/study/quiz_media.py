@@ -10,7 +10,7 @@ from urllib.parse import parse_qsl, unquote_to_bytes, urlencode, urljoin, urlspl
 from kit import net
 from kit.config import ToolError
 
-SECRET = re.compile(r"(?i)((?:[?&]|&amp;)(?:ws)?token=)[^&\s\"'<>]+")
+SECRET = re.compile(r"(?i)((?:[?&]|&amp;)(?:(?:ws)?token|sesskey)=)[^&\s\"'<>]+")
 SIGNATURES = {b"\x89PNG\r\n\x1a\n": "png", b"\xff\xd8\xff": "jpg",
               b"GIF87a": "gif", b"GIF89a": "gif", b"BM": "bmp"}
 
